@@ -1066,7 +1066,7 @@ const chemNoPhi=c=>c&&!(+c.phi)&&!['FERT','ADJ'].includes(c.form)&&(c.tags||[]).
 function safetyIssues(){const out=[];
   chemList().forEach(c=>{const b=chemBan(c);if(b)out.push({lv:b.lv,t:`${c.name}: ${b.name}`,s:b.why,go:'chems'});else if(chemNoPhi(c))out.push({lv:'warn',t:`${c.name}: ยังไม่ใส่ระยะเว้นก่อนตัด`,s:'ดูบนฉลาก แล้วใส่ในคลังสาร แอปจะเตือนถ้าวันตัดอยู่ในระยะเว้นยา',go:'chems'})});
   const y0=addDays(today(),-365),seen=new Set(out.map(o=>o.t));
-  list('works').filter(w=>w.date>=y0).forEach(w=>{const b=bannedOf(w.product);if(b&&b.lv==='bad'){const t=`${w.product}: ${b.name}`;if(!seen.has(t)){seen.add(t);out.push({lv:'bad',t,s:'มีในบันทึกงานเมื่อ '+fd(w.date)+' · '+b.why+' ผลผลิตอาจถูกตีกลับ',go:'works'})}}});
+  list('works').filter(w=>w.date>=y0).forEach(w=>{const b=bannedOf(w.product)||(w.uses||[]).map(u=>bannedOf(u.item)).find(x=>x&&x.lv==='bad');if(b&&b.lv==='bad'){const t=`${w.product}: ${b.name}`;if(!seen.has(t)){seen.add(t);out.push({lv:'bad',t,s:'มีในบันทึกงานเมื่อ '+fd(w.date)+' · '+b.why+' ผลผลิตอาจถูกตีกลับ',go:'works'})}}});
   return out}
 function safetyPanelHTML(){const I=safetyIssues();
   return `<div class="panel pad" style="margin-bottom:16px"><div class="sec-h" style="margin-bottom:6px"><h3 style="margin:0;font-size:17px">เช็กความปลอดภัยสาร</h3>${I.length?`<span class="badge ${I.some(i=>i.lv==='bad')?'bad':'warn'}">${I.length} เรื่อง</span>`:'<span class="badge ok">ผ่าน</span>'}</div>
@@ -1709,21 +1709,40 @@ const pickedIds=()=>[...sheet.querySelectorAll('#pick .tag[aria-pressed=true]')]
 const delBtn=(c,id)=>id?`<button type="button" class="btn danger" data-act="del" data-c="${c}" data-id="${id}">ลบรายการนี้</button>`:'<span></span>';
 const saveBtn=`<button type="submit" class="btn pri" style="min-width:140px;justify-content:center">บันทึก</button>`;
 
+/* ---------- หลายสารในถังเดียว (works.uses) ---------- */
+const USE_UNITS=['ซีซี','กรัม','ลิตร','กก.','ขวด','ซอง'];
+function urowHTML(u={}){return `<div class="urow" style="border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:8px;background:var(--card,#fff)">
+  <div style="display:flex;gap:8px;align-items:center"><span class="un" style="font-weight:700;min-width:22px"></span><input class="f" data-u="item" list="prodlist" value="${esc(u.item||'')}" placeholder="ชื่อสาร เช่น แมนโคเซบ, อะบาเมกติน" style="flex:1;min-width:0"><button type="button" class="btn" data-act="udel" aria-label="ลบสารนี้" style="padding:8px 12px">ลบ</button></div>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+   <label style="font-size:13px" class="muted">อัตรา/น้ำ 20 ลิตร<input class="f" data-u="rate" value="${esc(u.rate||'')}" placeholder="เช่น 30 ซีซี"></label>
+   <label style="font-size:13px" class="muted">เว้นก่อนตัด (วัน)<input class="f num" data-u="phi" type="number" inputmode="numeric" min="0" value="${+u.phi||''}" placeholder="ดูฉลาก"></label>
+   <label style="font-size:13px" class="muted">ใช้ไปรวมทั้งหมด<input class="f num" data-u="qty" type="number" inputmode="decimal" min="0" step="any" value="${u.qty||''}" placeholder="หักสต็อก"></label>
+   <label style="font-size:13px" class="muted">หน่วย<select class="f" data-u="unit">${opt(USE_UNITS,u.unit||'ซีซี')}</select></label>
+  </div></div>`}
+function usesBoxHTML(L){return `<div class="fld"><label class="l">สารในถังนี้ <small>ผสมหลายตัว เพิ่มทีละตัว · หักสต็อกให้ถ้าชื่อตรง · วันเว้นก่อนตัดใช้ตัวที่นานสุด</small></label>
+  <div id="ulist">${L.map(urowHTML).join('')}</div>
+  <button type="button" class="btn" data-act="uadd" style="width:100%">+ เพิ่มสารอีกตัว</button></div>`}
+function unum(){document.querySelectorAll('#ulist .urow .un').forEach((e,i)=>e.textContent=(i+1)+'.')}
+function readUses(f){return [...f.querySelectorAll('#ulist .urow')].map(r=>{const v=k=>(r.querySelector(`[data-u=${k}]`)?.value||'').trim();return {item:v('item'),rate:v('rate'),qty:+v('qty')||0,unit:v('unit')||'ซีซี',phi:+v('phi')||0}}).filter(u=>u.item)}
+function usesAct(a,el){
+  if(a==='uadd'){const L=$('#ulist');if(!L)return true;L.insertAdjacentHTML('beforeend',urowHTML());unum();const n=L.lastElementChild.querySelector('[data-u=item]');n&&n.focus();return true}
+  if(a==='udel'){const r=el.closest('.urow');r&&r.remove();unum();return true}
+  return false}
 const forms={
  works(id,x={}){const today_=x.date||today();
-  openSheet(id?'แก้ไขงานสวน':'จดงานสวน',`<input type="hidden" name="_c" value="works"><input type="hidden" name="_id" value="${id||''}"><input type="hidden" name="uses" value="${esc(JSON.stringify(x.uses||[]))}">
-  ${(x.uses||[]).length?`<div class="note" style="background:#e9f1e9;border-color:#c7d9c8;color:var(--ink)"><span>จากสูตรผสม: ${x.uses.map(u=>esc(u.item)+' '+fmtAmt(+u.qty,u.unit)).join(' · ')} (หักสต็อกให้ถ้าชื่อตรงกัน)</span></div>`:''}
+  openSheet(id?'แก้ไขงานสวน':'จดงานสวน',`<input type="hidden" name="_c" value="works"><input type="hidden" name="_id" value="${id||''}"><input type="hidden" name="usesOn" value="1">
   <div class="grid2"><div class="fld"><label class="l" for="w1">วันที่</label><input class="f" id="w1" type="date" name="date" value="${today_}" required></div>
   <div class="fld"><label class="l" for="w2">ทำอะไร</label><select class="f" id="w2" name="type">${opt(WORK_TYPES,x.type)}</select></div></div>
   <div class="grid2"><div class="fld"><label class="l" for="w3">ชื่อยา/ปุ๋ย/สาร <small>(ถ้ามี)</small></label><input class="f" id="w3" name="product" value="${esc(x.product)}" placeholder="เช่น 8-24-24, แมนโคเซบ" list="prodlist"></div>
   <div class="fld"><label class="l" for="w4">อัตราที่ใช้</label><input class="f" id="w4" name="rate" value="${esc(x.rate)}" placeholder="เช่น 30 ซีซี/น้ำ 20 ลิตร, 1 กก./ต้น"></div></div>
   <datalist id="prodlist">${[...new Set([...stockLevels().map(o=>o.item),...list('works').map(w=>w.product)].filter(Boolean))].map(p=>`<option value="${esc(p)}">`).join('')}</datalist>
+  ${usesBoxHTML(x.uses||[])}
   <div class="fld"><label class="l">ทำกับต้นไหนบ้าง</label>${pickerHTML(x.trees)}</div>
   <div class="grid2"><div class="fld"><label class="l" for="w5">ค่าใช้จ่ายครั้งนี้ (บาท) <small>ถ้าซื้อเข้าสต็อกแล้ว ไม่ต้องใส่ซ้ำ</small></label><input class="f num" style="font-size:20px" id="w5" name="cost" type="number" inputmode="decimal" min="0" step="any" value="${x.cost??''}" placeholder="0"></div>
   <div class="fld"><label class="l" for="w6">หมายเหตุ</label><input class="f" id="w6" name="note" value="${esc(x.note)}" placeholder="เช่น ฝนตกหลังฉีด, เจอหนอนเจาะ"></div></div>
   <div class="grid2"><div class="fld"><label class="l" for="w7">เว้นก่อนตัด (วัน) <small>ดูบนฉลากยา</small></label><input class="f num" style="font-size:20px" id="w7" name="phi" type="number" inputmode="numeric" min="0" value="${x.phi||''}" placeholder="เช่น 14"></div>
   <div class="fld"><label class="l" for="w8">ทำซ้ำทุกกี่วัน <small>จะเตือนรอบถัดไป</small></label><input class="f num" style="font-size:20px" id="w8" name="every" type="number" inputmode="numeric" min="0" value="${x.every||''}" placeholder="ไม่ทำซ้ำ เว้นว่าง"></div></div>
-  <div class="fld"><label class="l" for="w9">ใช้ไปเท่าไหร่ <small id="useunit">${unitOf(x.product)?'หน่วย: '+esc(unitOf(x.product))+' · หักจากสต็อก':'หักจากสต็อก ถ้าชื่อตรงกับของในสต็อก'}</small></label><input class="f num" style="font-size:20px" id="w9" name="useQty" type="number" inputmode="decimal" min="0" step="any" value="${x.useQty||''}"></div>${billBox('works',id,x)}`,delBtn('works',id)+saveBtn)},
+  <div class="fld"><label class="l" for="w9">ใช้ไปเท่าไหร่ <small style="display:block">ถ้าจดหลายสารด้านบนแล้ว เว้นว่างได้</small><small id="useunit">${unitOf(x.product)?'หน่วย: '+esc(unitOf(x.product))+' · หักจากสต็อก':'หักจากสต็อก ถ้าชื่อตรงกับของในสต็อก'}</small></label><input class="f num" style="font-size:20px" id="w9" name="useQty" type="number" inputmode="decimal" min="0" step="any" value="${x.useQty||''}"></div>${billBox('works',id,x)}`,delBtn('works',id)+saveBtn);unum()},
  flowers(id,x={}){
   const stage=x.stage||'induce';
   openSheet(id?'แก้ไขระยะดอก':'จดระยะดอก / ติดผล',`<input type="hidden" name="_c" value="flowers"><input type="hidden" name="_id" value="${id||''}">
@@ -1919,7 +1938,8 @@ sheet.addEventListener('submit',async e=>{
   const c=g('_c'),id=g('_id')||uid();const prev=(S.data[c]||{})[id]||{};
   const btn=f.querySelector('[type=submit]');btn.disabled=true;btn.textContent='กำลังบันทึก…';
   let ok=false,msg='บันทึกแล้ว';
-  if(c==='works'){ok=await put('works',id,{...prev,date:g('date')||today(),type:g('type'),product:g('product'),rate:g('rate'),trees:pickedIds(),cost:+g('cost')||0,uses:(()=>{try{return JSON.parse(g('uses')||'[]')}catch(_){return []}})(),phi:+g('phi')||0,every:+g('every')||0,useQty:+g('useQty')||0,note:g('note'),...billFields(f,g,'works',prev)})}
+  if(c==='works'){const U=readUses(f);const uPhi=U.reduce((m,u)=>Math.max(m,u.phi),0);
+    ok=await put('works',id,{...prev,date:g('date')||today(),type:g('type'),product:g('product')||U.map(u=>u.item).join(' + '),rate:g('rate')||U.filter(u=>u.rate).map(u=>u.item+' '+u.rate).join(', '),trees:pickedIds(),cost:+g('cost')||0,uses:U,phi:Math.max(+g('phi')||0,uPhi),every:+g('every')||0,useQty:+g('useQty')||0,note:g('note'),...billFields(f,g,'works',prev)})}
   else if(c==='flowers'){const ids=pickedIds();if(!ids.length){toast('เลือกต้นอย่างน้อย 1 ต้น');btn.disabled=false;btn.textContent='บันทึก';return}
     const stage=g('stage');ok=await put('flowers',id,{...prev,date:g('date')||today(),stage,fruits:stage==='fruit'?(+g('fruits')||null):null,yieldN:stage==='cut'?(+g('yieldN')||null):null,yieldKg:stage==='cut'?(+g('yieldKg')||null):null,trees:ids,note:g('note')})}
   else if(c==='sales'){const lines=readLines();if(!lines.some(l=>l.kg)){toast('ใส่น้ำหนักอย่างน้อย 1 แถว');btn.disabled=false;btn.textContent='บันทึก';return}
@@ -1944,6 +1964,7 @@ sheet.addEventListener('submit',async e=>{
 /* ---------- clicks ---------- */
 document.addEventListener('click',async e=>{
   const el=e.target.closest('[data-act]');if(!el)return;const a=el.dataset.act;
+  if(usesAct(a,el))return;
   if(await planAct(a,el))return;
   if(await drAct(a,el))return;
   if(/^mb/.test(a)&&mbAct(a,el))return;
